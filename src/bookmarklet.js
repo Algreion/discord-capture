@@ -7,6 +7,7 @@
    - Runs only on discord.com. Clicking the bookmarklet again shows or hides its panel.
    - Reads the message lists Discord's own app loads (by watching the page's own requests) and what is on screen.
      It makes no Discord API calls of its own. Avatars are fetched from Discord's CDN without your login.
+   - "Pause capturing" (cfg.paused) stops all of that until it is unticked; exports and imports keep working.
    - Stores everything in this browser (IndexedDB "ddv-capture" on discord.com) until you download it.
    - Exports a ZIP in the ddv-capture format (see FORMAT.md) for the Discord Data Visualizer.
 
@@ -27,7 +28,7 @@
     return void e("Discord Capture only works on discord.com");
   if (t.__DDVX) return void t.__DDVX.toggle();
   t.__DDVX = { toggle() {} };
-  const s = "0.2.1",
+  const s = "0.2.3",
     a = (t) => new Promise((n) => setTimeout(n, t)),
     o = () => new Promise((t) => setTimeout(t, 0)),
     i = 1420070400000n,
@@ -75,6 +76,7 @@
       autosave: !0,
       pace: 1500,
       skip: !0,
+      paused: !1,
       f: { users: { m: "off", ids: [] }, servers: { m: "off", ids: [] } },
       anc: null,
       min: !1,
@@ -89,6 +91,7 @@
         autosave: !0,
         pace: 1500,
         skip: !0,
+        paused: !1,
         f: { users: { m: "off", ids: [] }, servers: { m: "off", ids: [] } },
         anc: null,
         min: !1,
@@ -102,7 +105,9 @@
       off: !1,
       o: null,
       skipped: 0,
+      partial: !1,
     },
+    recording = () => !!y.cfg.mode && !y.cfg.paused,
     k = [];
   let x = !1,
     $ = !1,
@@ -244,7 +249,7 @@
   }
   function L(t, n, e, s) {
     if (!y.cfg.mode) return (y.skipped++, (Vt.l = !0), null);
-    if (!A(t, n)) return null;
+    if (y.cfg.paused || !A(t, n)) return null;
     const a = O(t);
     (!a.g && n && (a.g = n), !a.k && a.g && (a.k = "@me" === a.g ? "dm" : "guild"));
     let o = 0,
@@ -368,7 +373,7 @@
   }
   const H = {};
   function F(t, e, s) {
-    if (!y.cfg.mode) return !0;
+    if (!recording()) return !0;
     const a = kt(t),
       o = (function (t, e) {
         const s = n.querySelector('ol[data-list-id="chat-messages"]');
@@ -579,7 +584,8 @@
               const [t, n] = ot.shift();
               try {
                 const e = { h: n, b: await dt(`https://cdn.discordapp.com/avatars/${t}/${n}.png?size=128`) };
-                (y.av.set(t, e), y.cfg.autosave && ut.d && ut.put("av", t, e).catch(() => {}));
+                y.users.has(t) &&
+                  (y.av.set(t, e), y.cfg.autosave && ut.d && ut.put("av", t, e).catch(() => {}));
               } catch (n) {
                 ct.add(t);
               } finally {
@@ -592,6 +598,25 @@
           }
         }
       })());
+  }
+  /* Forgets everyone no captured message refers to any more (left behind by a deleted channel or an older
+     checkpoint), with their avatar. Kept: authors, people mentioned in message text or added to / removed from a
+     group DM, you, and whoever is in the user filter. Does nothing if the saved data could not be fully loaded. */
+  function prune() {
+    if (y.partial) return;
+    const keep = new Set(y.cfg.f.users.ids),
+      scan = (t) => {
+        if (t && t.includes("<@")) for (const n of t.matchAll(/<@!?(\d+)>/g)) keep.add(n[1]);
+      };
+    y.me && keep.add(y.me.id);
+    for (const t of y.ch.values())
+      for (const n of t.msgs.values())
+        (n.a && keep.add(n.a), n.tg && keep.add(n.tg), scan(n.c), n.fw && scan(n.fw.c));
+    for (const t of y.users.keys()) keep.has(t) || (y.users.delete(t), (x = !0));
+    for (const [t, n] of y.av)
+      keep.has(t) ||
+        (n.url && URL.revokeObjectURL(n.url), y.av.delete(t), ut.d && ut.del("av", t).catch(() => {}));
+    for (let t = ot.length; t--;) keep.has(ot[t][0]) || it.delete(ot.splice(t, 1)[0][0]);
   }
   async function dt(e) {
     try {
@@ -779,6 +804,7 @@
       if (!t && q() && !y.me && (await ln(), !y.me)) return on("Export needs to know which account is yours");
       sn("Preparing\u2026");
       try {
+        t && prune();
         const { blob: e, total: a } = await (async function (t) {
             const n = [],
               e = {},
@@ -1047,15 +1073,16 @@
     return { mid: null === e[1] ? null : T(t, e[1] + 1n), gap: e };
   }
   async function Ct(t) {
+    if (y.cfg.paused) return on("Capturing is paused. Untick Pause capturing first.");
     const n = Dt(y.ch.get(t));
     if (!n) return on("This channel is complete");
     (Pt.on && It("manual"),
-      on(n.mid ? "Jumping to the edge of the newest gap\u2026" : "Loading the latest messages\u2026"),
+      on(n.mid ? "Jumping to the edge of the newest gap\u2026" : "Loading the latest messages\u2026"));
+    const e = await St(t, n.mid, !1);
+    y.cfg.paused ||
       on(
-        (await St(t, n.mid, !1))
-          ? "Resumed: scroll up or press Auto-scroll"
-          : "Discord did not load anything. Try Reload channel.",
-      ));
+        e ? "Resumed: scroll up or press Auto-scroll" : "Discord did not load anything. Try Reload channel.",
+      );
   }
   let Ot = 0,
     Mt = null;
@@ -1077,7 +1104,7 @@
       const a = y.ch.get(n[1]),
         o = a && a.msgs.get(n[2]),
         i = A(n[1], a ? a.g : t && t.g),
-        c = y.cfg.marks && i ? (y.cfg.mode ? (o ? (J(o.a) ? "y" : "x") : "n") : "x") : "";
+        c = y.cfg.marks && i ? (y.cfg.mode ? (o ? (J(o.a) ? "y" : "x") : y.cfg.paused ? "" : "n") : "x") : "";
       ("n" === c && t && n[1] === t.c && e++,
         (s.getAttribute("data-ddvx") || "") !== c &&
           (c ? s.setAttribute("data-ddvx", c) : s.removeAttribute("data-ddvx")));
@@ -1367,7 +1394,7 @@
         Kt.querySelectorAll(".tabs button").forEach((n) => n.classList.toggle("on", n.dataset.t === t)),
         (Qt("#bd").innerHTML =
           "cap" === t
-            ? `<h4>You</h4><div id="me"></div><h4>Mode</h4><div class="row"><select id="mode" style="flex:1"><option value=""${y.cfg.mode ? " disabled" : " selected"}>Choose a mode\u2026</option>${Wt.map(([t, n]) => `<option value="${t}"${Xt() === t ? " selected" : ""}>${n}</option>`).join("")}</select></div><div class="mu sm" id="mdesc"></div>\n<h4>This channel</h4><div class="card" id="cur"></div>\n<div class="row"><label class="l">Pace</label><select id="pace">${zt.map(([t, n]) => `<option value="${t}"${y.cfg.pace == t ? " selected" : ""}>${n}</option>`).join("")}</select><label class="ck" title="When auto-scrolling, jump over stretches that are already captured"><input type="checkbox" id="skip"${y.cfg.skip ? " checked" : ""}>Skip covered parts</label></div>\n<h4>Total</h4><div id="tot" class="sm"></div>`
+            ? `<h4>You</h4><div id="me"></div><h4>Mode</h4><div class="row"><select id="mode" style="flex:1"><option value=""${y.cfg.mode ? " disabled" : " selected"}>Choose a mode\u2026</option>${Wt.map(([t, n]) => `<option value="${t}"${Xt() === t ? " selected" : ""}>${n}</option>`).join("")}</select></div><div class="mu sm" id="mdesc"></div><div class="row"><label class="ck" title="Nothing new is captured while this is ticked, also after a reload. Exports, checkpoints and imports still work."><input type="checkbox" id="pause"${y.cfg.paused ? " checked" : ""}>Pause capturing</label></div>\n<h4>This channel</h4><div class="card" id="cur"></div>\n<div class="row"><label class="l">Pace</label><select id="pace">${zt.map(([t, n]) => `<option value="${t}"${y.cfg.pace == t ? " selected" : ""}>${n}</option>`).join("")}</select><label class="ck" title="When auto-scrolling, jump over stretches that are already captured"><input type="checkbox" id="skip"${y.cfg.skip ? " checked" : ""}>Skip covered parts</label></div>\n<h4>Total</h4><div id="tot" class="sm"></div>`
             : "chs" === t
               ? '<input id="chq" placeholder="Filter channels\u2026" style="width:100%"><div class="chl" id="chl" style="margin-top:8px"></div>'
               : "flt" === t
@@ -1385,15 +1412,18 @@
         s = e && y.ch.get(e.c),
         a = U(s);
       ((Qt("#pill").innerHTML = y.cfg.mode
-        ? `<span class="st ${a}">${s ? ("c" === a ? "\u2713 " : "\u25d0 ") + m(s.msgs.size) : "\u2013"}</span>Discord Capture${Pt.on ? " \xb7 scrolling\u2026" : ""}`
+        ? `<span class="st ${a}">${s ? ("c" === a ? "\u2713 " : "\u25d0 ") + m(s.msgs.size) : "\u2013"}</span>Discord Capture${Pt.on ? " \xb7 scrolling\u2026" : y.cfg.paused ? '<span class="wa">Paused</span>' : ""}`
         : '<span class="st p">!</span>Choose a mode'),
-        (Qt("#hst").textContent = Pt.on ? "\xb7 auto" : ""),
+        (Qt("#hst").textContent = Pt.on ? "\xb7 auto" : y.cfg.paused ? "\xb7 paused" : ""),
+        Qt("#hd").classList.toggle("pz", !!y.cfg.paused),
         y.cfg.min ||
           ("cap" === this.t
             ? ((Qt("#me").innerHTML = this.L()),
               (Qt("#cur").innerHTML = this.Y(e)),
               (Qt("#tot").innerHTML = this.j()),
-              (Qt("#mdesc").textContent = this.W()))
+              (Qt("#mdesc").textContent = this.W()),
+              (Qt("#pause").checked = !!y.cfg.paused),
+              (Qt("#pause").disabled = !y.cfg.mode))
             : "chs" === this.t
               ? (Qt("#chl").innerHTML = this.X())
               : "dat" === this.t && Qt("#dsum") && (Qt("#dsum").innerHTML = this.G())));
@@ -1446,12 +1476,14 @@
         }
       }
       y.cfg.mode
-        ? Ot &&
-          (r += `<div class="sm wa" style="margin-top:4px">${p(Ot, "message")} on screen came from Discord\u2019s cache and couldn\u2019t be read${null === W ? " (Discord\u2019s data couldn\u2019t be read)" : ""}. Reload the page (F5), click the bookmarklet, then open this channel.</div>`)
+        ? y.cfg.paused
+          ? (r += `<div class="sm wa" style="margin-top:4px">Paused: nothing new is captured until you untick Pause capturing.</div>`)
+          : Ot &&
+            (r += `<div class="sm wa" style="margin-top:4px">${p(Ot, "message")} on screen came from Discord\u2019s cache and couldn\u2019t be read${null === W ? " (Discord\u2019s data couldn\u2019t be read)" : ""}. Reload the page (F5), click the bookmarklet, then open this channel.</div>`)
         : (r += `<div class="sm wa" style="margin-top:4px">Skipped: choose a mode above to start capturing.${y.skipped ? ` ${p(y.skipped, "page")} skipped so far.` : ""}</div>`);
       const l = "c" === o;
       return (
-        (r += `<div class="btns"><button class="${Pt.on ? "d" : "b"}" data-a="au"${(!l && y.cfg.mode) || Pt.on ? "" : " disabled"}>${Pt.on ? "\u25a0 Stop" : "\u25b2 Auto-scroll"}</button><button class="g" data-a="resume" title="Jump to the edge of the newest gap"${l || !y.cfg.mode ? " disabled" : ""}>\u21aa Resume</button><button class="g" data-a="copyres" title="Copy a link to the edge of the newest gap"${n && !l && y.cfg.mode ? "" : " disabled"}>\u29c9 Link</button></div>`),
+        (r += `<div class="btns"><button class="${Pt.on ? "d" : "b"}" data-a="au"${(!l && recording()) || Pt.on ? "" : " disabled"}>${Pt.on ? "\u25a0 Stop" : "\u25b2 Auto-scroll"}</button><button class="g" data-a="resume" title="Jump to the edge of the newest gap"${l || !recording() ? " disabled" : ""}>\u21aa Resume</button><button class="g" data-a="copyres" title="Copy a link to the edge of the newest gap"${n && !l && y.cfg.mode ? "" : " disabled"}>\u29c9 Link</button></div>`),
         (Pt.on || Pt.msg) && (r += `<div class="au">${u(Pt.msg)}</div>`),
         r
       );
@@ -1545,6 +1577,7 @@
               const t = K();
               if (!t) return on("Open a channel or DM first");
               if (!y.cfg.mode) return on("Choose a mode first");
+              if (y.cfg.paused) return on("Capturing is paused. Untick Pause capturing first.");
               if (!A(t.c, t.g)) return on("This channel is excluded by your filters");
               const n = O(t.c);
               if ((n.g || (n.g = t.g), "c" === U(n))) return on("This channel is already complete");
@@ -1644,6 +1677,7 @@
           (y.ch.delete(c),
           delete H[c],
           ut.d && ut.del("ch", c).catch((t) => {}),
+          prune(),
           (this.l = !0),
           this.refresh(!0),
           on("Channel data deleted"));
@@ -1691,6 +1725,13 @@
     change(t) {
       const n = t.target;
       if ("mode" === n.id) (Gt(n.value), this.refresh(!0));
+      else if ("pause" === n.id)
+        ((y.cfg.paused = n.checked),
+          (S = !0),
+          n.checked && It("paused"),
+          on(n.checked ? "Capturing paused" : "Capturing resumed"),
+          (this.l = !0),
+          mn());
       else if ("pace" === n.id) ((y.cfg.pace = +n.value), (S = !0));
       else if ("skip" === n.id) ((y.cfg.skip = n.checked), (S = !0));
       else if (n.dataset.fm) ((y.cfg.f[n.dataset.fm].m = n.value), (S = !0), (this.l = !0));
@@ -1732,21 +1773,18 @@
                     sn("Reading " + s.name + "\u2026");
                   }
                   const c = t.get("users.json") ? JSON.parse(await t.get("users.json").text()) : {};
-                  for (const [n, e] of Object.entries(c))
-                    if (
-                      (y.users.has(n) ||
-                        (y.users.set(n, {
-                          u: e.username || null,
-                          n: e.global_name || null,
-                          av: null,
-                          ...(e.bot ? { bot: !0 } : {}),
-                        }),
-                        (x = !0)),
-                      e.avatar && t.get(e.avatar) && !y.av.has(n))
-                    ) {
+                  for (const [n, e] of Object.entries(c)) {
+                    /* someone already known only gets their blanks filled in (your own username is blank at first) */
+                    const s = y.users.get(n) || { u: null, n: null, av: null };
+                    (y.users.has(n) || (y.users.set(n, s), (x = !0)),
+                      !s.u && e.username && ((s.u = e.username), (x = !0)),
+                      !s.n && e.global_name && ((s.n = e.global_name), (x = !0)),
+                      !s.bot && e.bot && ((s.bot = !0), (x = !0)));
+                    if (e.avatar && t.get(e.avatar) && !y.av.has(n)) {
                       const s = { h: "imported", b: await t.get(e.avatar).blob("image/png") };
                       (y.av.set(n, s), ut.d && ut.put("av", n, s).catch(() => {}));
                     }
+                  }
                   for (const [t, n] of Object.entries(i.guilds || {}))
                     n && n.name && !y.guilds.get(t) && (y.guilds.set(t, n.name), ($ = !0));
                   for (const [s, a] of Object.entries(i.channels || {})) {
@@ -1777,6 +1815,7 @@
                         f: { ...t.f, ...(n.cfg.f || {}) },
                         anc: y.cfg.anc,
                         min: y.cfg.min,
+                        paused: y.cfg.paused,
                       }),
                         delete y.cfg.f.channels);
                     }
@@ -1788,6 +1827,7 @@
                 }
               }
               (an(),
+                prune(),
                 (Vt.l = !0),
                 Vt.tab(Vt.t),
                 await ht(),
@@ -1937,7 +1977,7 @@
             const n = /^chat-messages-(\d+)-/.exec(t.id);
             n && e.add(n[1]);
           }
-          if (y.cfg.mode)
+          if (recording())
             for (const n of e) {
               const e = (y.ch.get(n) || {}).g || t.g;
               A(n, e) && F(n, e);
@@ -1986,7 +2026,7 @@
           (function (t) {
             if (!t) return;
             const n = y.ch.get(t.c);
-            if (!n || !Bt(t.c)) return void (Rt = null);
+            if (!n || y.cfg.paused || !Bt(t.c)) return void (Rt = null);
             const e = kt(t.c)[0];
             if (!e || !n.msgs.has(e)) return;
             const s = Z(n, e);
@@ -2111,6 +2151,7 @@
               autosave: !0,
               pace: 1500,
               skip: !0,
+              paused: !1,
               f: { users: { m: "off", ids: [] }, servers: { m: "off", ids: [] } },
               anc: null,
               min: !1,
@@ -2122,7 +2163,10 @@
           for (const [t, n] of (await ut.get("kv", "guilds")) || []) y.guilds.set(t, n);
           for (const [, t] of await ut.all("ch")) mt(t).l = !1;
           for (const [t, n] of await ut.all("av")) y.av.set(t, n);
-        } catch (t) {}
+          prune();
+        } catch (t) {
+          y.partial = !0;
+        }
       })(),
         (y.ready = !0));
       for (const [t, n, e, s] of k.splice(0))
@@ -2134,7 +2178,10 @@
         (dn = setInterval(mn, 600)),
         mn(),
         y.cfg.mode
-          ? on(y.ch.size ? `Capture is on \xb7 restored ${f(y.ch.size)} channels` : "Capture is on")
+          ? on(
+              `Capture is ${y.cfg.paused ? "paused" : "on"}` +
+                (y.ch.size ? ` \xb7 restored ${f(y.ch.size)} channels` : ""),
+            )
           : cn());
     })());
 })();

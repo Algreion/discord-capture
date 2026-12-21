@@ -51,6 +51,8 @@ A channel entry:
 
 `{<user id>: {username, global_name, avatar, bot}}`. `avatar` is a path inside the ZIP (`avatars/<id>.png`) or `null`; `bot` is only present when `true`.
 
+It holds message authors, people mentioned in message text and the capturing account. A checkpoint also keeps people from the user filter; one made before version 0.2.2 can hold people whose channels were deleted since, whom no message refers to.
+
 ## channels/&lt;id&gt;.json
 
 ```json
